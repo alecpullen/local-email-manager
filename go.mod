@@ -1,4 +1,4 @@
-module local-email-manager
+module github.com/alecpullen/local-email-manager
 
 go 1.26
 
