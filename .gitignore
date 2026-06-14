@@ -1,2 +1,5 @@
-structs/config/.env
+config/.env
+data/
+logs/
 .idea/
+*.db
