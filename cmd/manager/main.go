@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/alecpullen/local-email-manager/internal/config"
+	"github.com/alecpullen/local-email-manager/internal/state"
 	"github.com/sirupsen/logrus"
 )
 
@@ -18,11 +19,29 @@ func main() {
 		logrus.Fatalf("failed to load config: %v", err)
 	}
 
-	logrus.Info("loaded %d accounts", len(cfg.Accounts))
-	logrus.Info("Ollama: %s (%s)", cfg.OllamaURL, cfg.OllamaModel)
-	logrus.Info("Signal socket: %s", cfg.SignalSocket)
+	// Init database
+	db, err := state.Open(cfg.DBPath)
+	if err != nil {
+		logrus.Fatalf("failed to open database: %v", err)
+	}
+	defer db.Close()
 
-	// TODO: Init database
+	// purge old data on startup
+	if err := db.PurgeOldData(); err != nil {
+		logrus.Warnf("failed to purge old data: %v", err)
+	}
+
+	health, err := db.Health()
+	if err != nil {
+		logrus.Warnf("failed to check health: %v", err)
+	} else {
+		logrus.WithFields(health).Info("Database Initialised")
+	}
+
+	logrus.Infof("Loaded %d accounts", len(cfg.Accounts))
+	logrus.Infof("Ollama: %s (%s)", cfg.OllamaURL, cfg.OllamaModel)
+	logrus.Infof("Signal socket: %s", cfg.SignalSocket)
+
 	// TODO: Init Ollama client
 	// TODO: Init Signal client
 	// TODO: Init Gmail clients

@@ -18,8 +18,8 @@ type DB struct {
 
 func Open(path string) (*DB, error) {
 	// open with fk and WAL mode enabled
-	dsn := fmt.Sprintf("%s?_fk=1&_journal_mode=WAL&busy_timeout=5000", path)
-	rawDb, err := sql.Open("sqlite3", dsn)
+	dsn := "file:" + path + "?_fk=1&_journal_mode=WAL&_busy_timeout=5000"
+	rawDb, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
