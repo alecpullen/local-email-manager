@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/alecpullen/local-email-manager/internal/config"
+	"github.com/alecpullen/local-email-manager/internal/gmail"
 	"github.com/alecpullen/local-email-manager/internal/state"
 	"github.com/sirupsen/logrus"
 )
@@ -42,6 +43,26 @@ func main() {
 	logrus.Infof("Ollama: %s (%s)", cfg.OllamaURL, cfg.OllamaModel)
 	logrus.Infof("Signal socket: %s", cfg.SignalSocket)
 
+	// TEMP: Test OAuth for first account
+	account := cfg.Accounts[0]
+	auth, err := gmail.NewAuthenticator(account.Email, "config/credentials.json", db)
+	if err != nil {
+		logrus.Fatalf("Failed to create authenticator: %v", err)
+	}
+
+	ctx := context.Background()
+	srv, err := auth.GetService(ctx)
+	if err != nil {
+		logrus.Fatalf("Failed to authenticate: %v", err)
+	}
+
+	profile, err := srv.Users.GetProfile("me").Do()
+	if err != nil {
+		logrus.Fatalf("Failed to get profile: %v", err)
+	}
+
+	logrus.Infof("Authenticated! Email: %s, Messages: %d", profile.EmailAddress, profile.MessagesTotal)
+	
 	// TODO: Init Ollama client
 	// TODO: Init Signal client
 	// TODO: Init Gmail clients
