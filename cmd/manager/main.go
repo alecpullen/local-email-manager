@@ -44,25 +44,44 @@ func main() {
 	logrus.Infof("Signal socket: %s", cfg.SignalSocket)
 
 	// TEMP: Test OAuth for first account
+	//account := cfg.Accounts[0]
+	//auth, err := gmail.NewAuthenticator(account.Email, "config/credentials.json", db)
+	//if err != nil {
+	//	logrus.Fatalf("Failed to create authenticator: %v", err)
+	//}
+	//
+	//ctx := context.Background()
+	//srv, err := auth.GetService(ctx)
+	//if err != nil {
+	//	logrus.Fatalf("Failed to authenticate: %v", err)
+	//}
+	//
+	//profile, err := srv.Users.GetProfile("me").Do()
+	//if err != nil {
+	//	logrus.Fatalf("Failed to get profile: %v", err)
+	//}
+	//
+	//logrus.Infof("Authenticated! Email: %s, Messages: %d", profile.EmailAddress, profile.MessagesTotal)
+	//
+
+	// TEMP: Test Gmail client
 	account := cfg.Accounts[0]
-	auth, err := gmail.NewAuthenticator(account.Email, "config/credentials.json", db)
+	client, err := gmail.NewClient(account.Name, account.Email, "config/credentials.json", db)
 	if err != nil {
-		logrus.Fatalf("Failed to create authenticator: %v", err)
+		logrus.Fatalf("failed to create client: %v", err)
 	}
 
 	ctx := context.Background()
-	srv, err := auth.GetService(ctx)
+	emails, err := client.Poll(ctx)
 	if err != nil {
-		logrus.Fatalf("Failed to authenticate: %v", err)
+		logrus.Fatalf("failed to poll emails: %v", err)
 	}
 
-	profile, err := srv.Users.GetProfile("me").Do()
-	if err != nil {
-		logrus.Fatalf("Failed to get profile: %v", err)
+	logrus.Infof("Fetched %d emails", len(emails))
+	for _, e := range emails {
+		logrus.Infof("From: %s | Subject: %s | Domain: %s", e.Sender, e.Subject, e.SenderDomain)
 	}
 
-	logrus.Infof("Authenticated! Email: %s, Messages: %d", profile.EmailAddress, profile.MessagesTotal)
-	
 	// TODO: Init Ollama client
 	// TODO: Init Signal client
 	// TODO: Init Gmail clients
