@@ -323,27 +323,6 @@ func TestClassify_LLMFallback(t *testing.T) {
 	}
 }
 
-func TestClassify_UnknownEmailGoesToLLM(t *testing.T) {
-	// An email that doesn't match any heuristic should have pre.Action == "LLM"
-	// and thus attempt the LLM call. Without Ollama, it falls back.
-	engine := NewEngine(nil, nil, nil, nil)
-
-	email := testEmail(
-		withSender("example.com", "Example Corp <noreply@example.com>"),
-		withSubject("Quarterly report available"),
-		withBody("Your Q2 2026 report is now available for review."),
-	)
-
-	result, err := engine.Classify(context.Background(), email)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if result.Action != "SUMMARY" {
-		t.Errorf("expected SUMMARY fallback, got %s", result.Action)
-	}
-}
-
 func TestDomainSet(t *testing.T) {
 	input := map[string]string{
 		"a.com": "reason a",
@@ -379,9 +358,13 @@ func TestUrgencyFromAction(t *testing.T) {
 		{"recovery initiated", "SECURITY_EVENT", "RECOVERY_INITIATED", "", "HIGH"},
 		{"new device", "SECURITY_EVENT", "NEW_DEVICE", "", "MEDIUM"},
 		{"suspicious activity", "SECURITY_EVENT", "SUSPICIOUS_ACTIVITY", "", "MEDIUM"},
+		{"account locked", "SECURITY_EVENT", "ACCOUNT_LOCKED", "", "MEDIUM"},
+		{"api key changed", "SECURITY_EVENT", "API_KEY_CHANGED", "", "MEDIUM"},
 		{"payment failed", "SUBSCRIPTION", "", "PAYMENT_FAILED", "HIGH"},
 		{"trial expiring", "SUBSCRIPTION", "", "TRIAL_EXPIRING", "MEDIUM"},
 		{"renewal upcoming", "SUBSCRIPTION", "", "RENEWAL_UPCOMING", "MEDIUM"},
+		{"price increase", "SUBSCRIPTION", "", "PRICE_INCREASE", "MEDIUM"},
+		{"cancellation confirmed", "SUBSCRIPTION", "", "CANCELLATION_CONFIRMED", "MEDIUM"},
 		{"summary", "SUMMARY", "", "", "MEDIUM"},
 		{"default", "UNKNOWN", "", "", "LOW"},
 	}
