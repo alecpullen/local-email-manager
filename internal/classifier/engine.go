@@ -7,20 +7,18 @@ import (
 	"github.com/alecpullen/local-email-manager/internal/heuristics"
 	"github.com/alecpullen/local-email-manager/internal/models"
 	"github.com/alecpullen/local-email-manager/internal/ollama"
-	"github.com/alecpullen/local-email-manager/internal/state"
 )
 
 // Engine routes emails through heuristics or the LLM and builds a Classification.
 type Engine struct {
-	db            *state.DB
 	ollama        *ollama.Client
 	knownServices map[string]string
 	blacklist     map[string]string // domain -> reason
 }
 
 // NewEngine creates a classifier engine.
-func NewEngine(db *state.DB, ollama *ollama.Client, knownServices, blacklist map[string]string) *Engine {
-	return &Engine{db: db, ollama: ollama, knownServices: knownServices, blacklist: blacklist}
+func NewEngine(ollama *ollama.Client, knownServices, blacklist map[string]string) *Engine {
+	return &Engine{ollama: ollama, knownServices: knownServices, blacklist: blacklist}
 }
 
 // Classify returns an action decision for an email.
@@ -36,6 +34,10 @@ func (e *Engine) Classify(ctx context.Context, email models.Email) (*models.Clas
 	// LLM fallback path
 	if e.ollama == nil {
 		return llmFallback(email), nil
+	}
+	// Truncate body to 4000 characters before passing to LLM
+	if len(email.Body) > 4000 {
+		email.Body = email.Body[:4000]
 	}
 	llmResult, err := e.ollama.Classify(ctx, email)
 	if err != nil {

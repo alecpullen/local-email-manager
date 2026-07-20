@@ -54,7 +54,7 @@ func withHeader(key, val string) func(*models.Email) {
 }
 
 func TestClassify_BlacklistedDomain(t *testing.T) {
-	engine := NewEngine(nil, nil, nil, map[string]string{
+	engine := NewEngine(nil, nil, map[string]string{
 		"phishing-site.com": "Known phishing domain",
 	})
 
@@ -82,7 +82,7 @@ func TestClassify_BlacklistedDomain(t *testing.T) {
 }
 
 func TestClassify_CodeEmail(t *testing.T) {
-	engine := NewEngine(nil, nil, map[string]string{
+	engine := NewEngine(nil, map[string]string{
 		"github.com": "GitHub",
 	}, nil)
 
@@ -112,7 +112,7 @@ func TestClassify_CodeEmail(t *testing.T) {
 
 func TestClassify_CodeEmailWithoutRegexMatch(t *testing.T) {
 	// Email that triggers CODE detection but has no extractable code
-	engine := NewEngine(nil, nil, nil, nil)
+	engine := NewEngine(nil, nil, nil)
 
 	email := testEmail(
 		withSender("unknown-service.com", "Service <noreply@unknown-service.com>"),
@@ -134,7 +134,7 @@ func TestClassify_CodeEmailWithoutRegexMatch(t *testing.T) {
 }
 
 func TestClassify_SecurityEvent(t *testing.T) {
-	engine := NewEngine(nil, nil, map[string]string{
+	engine := NewEngine(nil, map[string]string{
 		"google.com": "Google",
 	}, nil)
 
@@ -161,7 +161,7 @@ func TestClassify_SecurityEvent(t *testing.T) {
 }
 
 func TestClassify_SecurityEventNewDevice(t *testing.T) {
-	engine := NewEngine(nil, nil, map[string]string{
+	engine := NewEngine(nil, map[string]string{
 		"google.com": "Google",
 	}, nil)
 
@@ -188,7 +188,7 @@ func TestClassify_SecurityEventNewDevice(t *testing.T) {
 }
 
 func TestClassify_SubscriptionPaymentFailed(t *testing.T) {
-	engine := NewEngine(nil, nil, map[string]string{
+	engine := NewEngine(nil, map[string]string{
 		"stripe.com": "Stripe",
 	}, nil)
 
@@ -218,7 +218,7 @@ func TestClassify_SubscriptionPaymentFailed(t *testing.T) {
 }
 
 func TestClassify_SubscriptionRenewal(t *testing.T) {
-	engine := NewEngine(nil, nil, map[string]string{
+	engine := NewEngine(nil, map[string]string{
 		"netflix.com": "Netflix",
 	}, nil)
 
@@ -245,7 +245,7 @@ func TestClassify_SubscriptionRenewal(t *testing.T) {
 }
 
 func TestClassify_IgnoreNewsletter(t *testing.T) {
-	engine := NewEngine(nil, nil, nil, nil)
+	engine := NewEngine(nil, nil, nil)
 
 	email := testEmail(
 		withSender("mailchimp.com", "Newsletter <newsletter@mail.chimp.com>"),
@@ -267,7 +267,7 @@ func TestClassify_IgnoreNewsletter(t *testing.T) {
 }
 
 func TestClassify_IgnoreSocialMedia(t *testing.T) {
-	engine := NewEngine(nil, nil, nil, nil)
+	engine := NewEngine(nil, nil, nil)
 
 	email := testEmail(
 		withSender("facebookmail.com", "Facebook <notification@facebookmail.com>"),
@@ -288,7 +288,7 @@ func TestClassify_IgnoreSocialMedia(t *testing.T) {
 func TestClassify_LLMFallback(t *testing.T) {
 	// When heuristics return LLM and Ollama is unreachable, the engine
 	// should return a safe fallback classification.
-	engine := NewEngine(nil, nil, nil, nil)
+	engine := NewEngine(nil, nil, nil)
 
 	// This email won't match any heuristic, so it will go to LLM.
 	// Since we have no Ollama server running, it will fall back.

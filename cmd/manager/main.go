@@ -36,6 +36,20 @@ func main() {
 		logrus.Warn(err)
 	}
 
+	health, err := db.Health()
+	if err != nil {
+		logrus.WithError(err).Warn("failed to check database health")
+	} else {
+		logrus.WithFields(logrus.Fields(health)).Info("Database initialised")
+	}
+
+	logrus.WithField("count", len(cfg.Accounts)).Info("Accounts loaded")
+	logrus.WithFields(logrus.Fields{
+		"url":   cfg.OllamaURL,
+		"model": cfg.OllamaModel,
+	}).Info("Ollama configured")
+	logrus.WithField("socket", cfg.SignalSocket).Info("Signal configured")
+
 	ollamaClient := ollama.New(cfg.OllamaURL, cfg.OllamaModel)
 	if err := ollamaClient.Ping(context.Background()); err != nil {
 		logrus.WithError(err).Warn("Ollama not reachable")
@@ -43,7 +57,7 @@ func main() {
 
 	signalClient := signalclient.NewClient(cfg.SignalSocket)
 
-	engine := classifier.NewEngine(db, ollamaClient, cfg.KnownServices, cfg.Blacklist)
+	engine := classifier.NewEngine(ollamaClient, cfg.KnownServices, cfg.Blacklist)
 	formatter := classifier.NewFormatter()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -110,9 +124,15 @@ func processEmail(ctx context.Context, email models.Email, db *state.DB, engine 
 		"subject": email.Subject,
 	})
 
+	if ctx.Err() != nil {
+		log.Debug("context cancelled, skipping email")
+		return
+	}
+
 	duplicate, err := db.IsDuplicate(email.Account, email.ID)
 	if err != nil {
-		log.WithError(err).Warn("duplicate check failed")
+		log.WithError(err).Error("duplicate check failed, treating as duplicate")
+		return
 	}
 	if duplicate {
 		log.Debug("skipping duplicate email")
