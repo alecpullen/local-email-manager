@@ -9,11 +9,14 @@ import (
 
 // PreFilterResult tells what to do with an email prior to LLM analysis
 type PreFilterResult struct {
-	Action     string // "IGNORE", "CODE", "SECURITY", "SUBSCRIPTION", "LLM"
-	Confidence float64
-	Code       string
-	CodeSource string
-	Reason     string
+	Action       string // "IGNORE", "CODE", "SECURITY_EVENT", "BREACH_ALERT", "SUBSCRIPTION", "LLM"
+	Confidence   float64
+	Code         string
+	CodeSource   string
+	SecurityType string // PASSWORD_CHANGED, NEW_DEVICE, etc.
+	SubType      string // PAYMENT_FAILED, TRIAL_EXPIRING, etc.
+	Amount       string
+	Reason       string
 }
 
 var (
@@ -24,7 +27,6 @@ var (
 
 	// auto ignore patterns
 	autoIgnoreSubjects = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)^\s*re:\s*$)`),
 		regexp.MustCompile(`(?i)unsubscribe`),
 		regexp.MustCompile(`(?i)your .* is ready`),
 		regexp.MustCompile(`(?i)order confirmed|shipment shipped|package delivered`),
@@ -33,11 +35,20 @@ var (
 		regexp.MustCompile(`(?i)newsletter|digest|weekly roundup|daily update`),
 	}
 
-	// social media
+	// sender domains that are always low-signal
+	autoIgnoreDomains = []string{
+		"notify.github.com", "notifications.google.com", "bounce.linkedin.com",
+		"marketing.", "promo.", "news.", "noreply-ads.", "email.medium.com",
+	}
+
+	// social media domains — safe to ignore unless it's a security email
 	socialDomains = []string{
 		"facebookmail.com", "linkedin.com", "twitter.com", "x.com", "instagram.com", "pinterest.com",
 		"tiktok.com", "snapchat.com", "reddit.com", "twitch.tv",
 	}
+
+	// security-related subject keywords that override social/ignore checks
+	securitySubjectKeywords = []string{"security", "login", "suspicious", "unauthorized", "verify", "2fa", "code"}
 )
 
 // PreFilter analyses an email and decides if it goes to LLM
@@ -89,6 +100,17 @@ func shouldIgnore(email models.Email) PreFilterResult {
 		}
 	}
 
+	subjectLower := strings.ToLower(email.Subject)
+	for _, rx := range autoIgnoreSubjects {
+		if rx.MatchString(subjectLower) {
+			return PreFilterResult{
+				Action:     "IGNORE",
+				Confidence: 0.9,
+				Reason:     "Auto-ignore subject pattern",
+			}
+		}
+	}
+
 	domainLower := strings.ToLower(email.SenderDomain)
 	for _, ignoreDomain := range autoIgnoreDomains {
 		if strings.Contains(domainLower, ignoreDomain) {
@@ -101,14 +123,25 @@ func shouldIgnore(email models.Email) PreFilterResult {
 	}
 
 	for _, social := range socialDomains {
-		if !strings.Contains(strings.ToLower(email.Subject), "security") &&
-			!strings.Contains(strings.ToLower(email.Subject), "login") &&
-			!strings.Contains(strings.ToLower(email.Subject), "suspicious") {
-			return PreFilterResult{
-				Action:     "IGNORE",
-				Confidence: 0.85,
-				Reason:     "Social media notification: " + social,
+		if strings.Contains(domainLower, social) {
+			if !hasSecurityKeyword(subjectLower) {
+				return PreFilterResult{
+					Action:     "IGNORE",
+					Confidence: 0.85,
+					Reason:     "Social media notification: " + social,
+				}
 			}
 		}
 	}
+
+	return PreFilterResult{}
+}
+
+func hasSecurityKeyword(subject string) bool {
+	for _, kw := range securitySubjectKeywords {
+		if strings.Contains(subject, kw) {
+			return true
+		}
+	}
+	return false
 }
