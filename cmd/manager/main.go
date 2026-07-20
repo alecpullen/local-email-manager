@@ -4,10 +4,16 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
+	"time"
 
+	"github.com/alecpullen/local-email-manager/internal/classifier"
 	"github.com/alecpullen/local-email-manager/internal/config"
 	"github.com/alecpullen/local-email-manager/internal/gmail"
+	"github.com/alecpullen/local-email-manager/internal/models"
+	"github.com/alecpullen/local-email-manager/internal/ollama"
+	signalclient "github.com/alecpullen/local-email-manager/internal/signal"
 	"github.com/alecpullen/local-email-manager/internal/state"
 	"github.com/sirupsen/logrus"
 )
@@ -17,84 +23,154 @@ func main() {
 
 	cfg, err := config.Load("config/.env")
 	if err != nil {
-		logrus.Fatalf("failed to load config: %v", err)
+		logrus.Fatal(err)
 	}
 
-	// Init database
 	db, err := state.Open(cfg.DBPath)
 	if err != nil {
-		logrus.Fatalf("failed to open database: %v", err)
+		logrus.Fatal(err)
 	}
 	defer db.Close()
 
-	// purge old data on startup
 	if err := db.PurgeOldData(); err != nil {
-		logrus.Warnf("failed to purge old data: %v", err)
+		logrus.Warn(err)
 	}
 
-	health, err := db.Health()
-	if err != nil {
-		logrus.Warnf("failed to check health: %v", err)
-	} else {
-		logrus.WithFields(health).Info("Database Initialised")
+	ollamaClient := ollama.New(cfg.OllamaURL, cfg.OllamaModel)
+	if err := ollamaClient.Ping(context.Background()); err != nil {
+		logrus.WithError(err).Warn("Ollama not reachable")
 	}
 
-	logrus.Infof("Loaded %d accounts", len(cfg.Accounts))
-	logrus.Infof("Ollama: %s (%s)", cfg.OllamaURL, cfg.OllamaModel)
-	logrus.Infof("Signal socket: %s", cfg.SignalSocket)
+	signalClient := signalclient.NewClient(cfg.SignalSocket)
 
-	// TEMP: Test OAuth for first account
-	//account := cfg.Accounts[0]
-	//auth, err := gmail.NewAuthenticator(account.Email, "config/credentials.json", db)
-	//if err != nil {
-	//	logrus.Fatalf("Failed to create authenticator: %v", err)
-	//}
-	//
-	//ctx := context.Background()
-	//srv, err := auth.GetService(ctx)
-	//if err != nil {
-	//	logrus.Fatalf("Failed to authenticate: %v", err)
-	//}
-	//
-	//profile, err := srv.Users.GetProfile("me").Do()
-	//if err != nil {
-	//	logrus.Fatalf("Failed to get profile: %v", err)
-	//}
-	//
-	//logrus.Infof("Authenticated! Email: %s, Messages: %d", profile.EmailAddress, profile.MessagesTotal)
-	//
+	engine := classifier.NewEngine(db, ollamaClient, cfg.KnownServices, cfg.Blacklist)
+	formatter := classifier.NewFormatter()
 
-	// TEMP: Test Gmail client
-	account := cfg.Accounts[0]
-	client, err := gmail.NewClient(account.Name, account.Email, "config/credentials.json", db)
-	if err != nil {
-		logrus.Fatalf("failed to create client: %v", err)
-	}
-
-	ctx := context.Background()
-	emails, err := client.Poll(ctx)
-	if err != nil {
-		logrus.Fatalf("failed to poll emails: %v", err)
-	}
-
-	logrus.Infof("Fetched %d emails", len(emails))
-	for _, e := range emails {
-		logrus.Infof("From: %s | Subject: %s | Domain: %s", e.Sender, e.Subject, e.SenderDomain)
-	}
-
-	// TODO: Init Ollama client
-	// TODO: Init Signal client
-	// TODO: Init Gmail clients
-	// TODO: Start polling goroutines
-
-	_, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	var wg sync.WaitGroup
+	for _, acct := range cfg.Accounts {
+		wg.Add(1)
+		go func(account config.Account) {
+			defer wg.Done()
+			pollAccount(ctx, account, cfg, db, engine, formatter, signalClient)
+		}(acct)
+	}
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	logrus.Info("Email manager started. Press Ctrl+C to stop.")
-
+	logrus.Info("Email manager started")
 	<-sigChan
 	logrus.Info("Shutting down...")
 	cancel()
+	wg.Wait()
+}
+
+func pollAccount(ctx context.Context, account config.Account, cfg *config.Config, db *state.DB, engine *classifier.Engine, formatter *classifier.Formatter, signalClient *signalclient.Client) {
+	log := logrus.WithField("account", account.Email)
+	ticker := time.NewTicker(time.Duration(cfg.PollInterval) * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		client, err := gmail.NewClient(account.Name, account.Email, "config/credentials.json", db)
+		if err != nil {
+			log.WithError(err).Error("failed to create Gmail client")
+			if err := db.RecordError(account.Email, err.Error()); err != nil {
+				log.WithError(err).Error("failed to record error")
+			}
+			continue
+		}
+
+		emails, err := client.Poll(ctx)
+		if err != nil {
+			log.WithError(err).Error("failed to poll Gmail")
+			if err := db.RecordError(account.Email, err.Error()); err != nil {
+				log.WithError(err).Error("failed to record error")
+			}
+			continue
+		}
+
+		for _, email := range emails {
+			processEmail(ctx, email, db, engine, formatter, signalClient)
+		}
+	}
+}
+
+func processEmail(ctx context.Context, email models.Email, db *state.DB, engine *classifier.Engine, formatter *classifier.Formatter, signalClient *signalclient.Client) {
+	log := logrus.WithFields(logrus.Fields{
+		"account": email.Account,
+		"from":    email.Sender,
+		"subject": email.Subject,
+	})
+
+	duplicate, err := db.IsDuplicate(email.Account, email.ID)
+	if err != nil {
+		log.WithError(err).Warn("duplicate check failed")
+	}
+	if duplicate {
+		log.Debug("skipping duplicate email")
+		return
+	}
+
+	classification, err := engine.Classify(ctx, email)
+	if err != nil {
+		log.WithError(err).Error("classification failed")
+		return
+	}
+
+	emailID, err := db.StoreEmail(email, *classification)
+	if err != nil {
+		log.WithError(err).Error("failed to store email")
+		return
+	}
+
+	if classification.Action == "IGNORE" {
+		log.WithField("action", "IGNORE").Info("ignoring email")
+		return
+	}
+
+	// Rate limit: max 10 messages per account per hour per the plan
+	recent, err := db.GetRecentAlerts(email.Account, 1)
+	if err != nil {
+		log.WithError(err).Warn("rate limit check failed")
+	}
+	if recent >= 10 {
+		log.Warn("rate limit exceeded for account")
+		return
+	}
+
+	message := formatter.Format(*classification)
+	if message == "" {
+		log.Warn("formatter produced empty message")
+		return
+	}
+
+	// Dry-run mode: skip Signal sends
+	if os.Getenv("DRY_RUN") == "1" || os.Getenv("DRY_RUN") == "true" {
+		logrus.WithField("message", message).Info("DRY_RUN: would send")
+		_ = db.MarkAlerted(emailID)
+		return
+	}
+
+	if err := signalClient.Send(ctx, email.Account, message); err != nil {
+		log.WithError(err).Error("Signal send failed")
+		if err := db.LogSMS(emailID, email.Account, classification.Action, message, false, err.Error()); err != nil {
+			log.WithError(err).Error("failed to log SMS failure")
+		}
+		return
+	}
+
+	if err := db.MarkAlerted(emailID); err != nil {
+		log.WithError(err).Error("failed to mark alerted")
+	}
+	if err := db.LogSMS(emailID, email.Account, classification.Action, message, true, ""); err != nil {
+		log.WithError(err).Error("failed to log SMS success")
+	}
 }
