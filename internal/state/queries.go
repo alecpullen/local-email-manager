@@ -156,7 +156,7 @@ func (d *DB) GetRecentAlerts(account string, hours int) (int, error) {
 
 // GetSecurityEventsForCorrelation checks for recent similar events
 func (d *DB) GetSecurityEventsForCorrelation(eventType string, windowMinutes int) ([]string, error) {
-	cutoff := time.Now().Add(-time.Duration(windowMinutes) * time.Minute)
+	cutoff := time.Now().UTC().Add(-time.Duration(windowMinutes) * time.Minute)
 	rows, err := d.db.Query(
 		"SELECT accounts_involved FROM security_events WHERE event_type = ? AND detected_at > ? AND alert_sent = 0",
 		eventType, cutoff)

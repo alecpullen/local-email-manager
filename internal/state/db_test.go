@@ -127,12 +127,38 @@ func TestMarkAlerted(t *testing.T) {
 		t.Fatalf("StoreEmail() error: %v", err)
 	}
 
+	// Verify initial state: alerted = 0, alert_time IS NULL
+	var alerted int
+	var alertTime *time.Time
+	err = db.db.QueryRow("SELECT alerted, alert_time FROM emails WHERE id = ?", id).Scan(&alerted, &alertTime)
+	if err != nil {
+		t.Fatalf("query before MarkAlerted: %v", err)
+	}
+	if alerted != 0 {
+		t.Errorf("expected alerted=0 before MarkAlerted, got %d", alerted)
+	}
+	if alertTime != nil {
+		t.Errorf("expected alert_time=NULL before MarkAlerted, got %v", alertTime)
+	}
+
+	// Mark alerted
 	if err := db.MarkAlerted(id); err != nil {
 		t.Fatalf("MarkAlerted() error: %v", err)
 	}
 
-	// Verify by checking that the email is no longer in the "not alerted" set
-	// We can verify indirectly by checking that MarkAlerted doesn't error on re-call
+	// Verify state change: alerted = 1, alert_time is populated
+	err = db.db.QueryRow("SELECT alerted, alert_time FROM emails WHERE id = ?", id).Scan(&alerted, &alertTime)
+	if err != nil {
+		t.Fatalf("query after MarkAlerted: %v", err)
+	}
+	if alerted != 1 {
+		t.Errorf("expected alerted=1 after MarkAlerted, got %d", alerted)
+	}
+	if alertTime == nil || alertTime.IsZero() {
+		t.Error("expected non-zero alert_time after MarkAlerted")
+	}
+
+	// Verify idempotency: calling MarkAlerted again should not error
 	if err := db.MarkAlerted(id); err != nil {
 		t.Errorf("MarkAlerted() on already alerted email: %v", err)
 	}
@@ -220,7 +246,7 @@ func TestPurgeOldData(t *testing.T) {
 		Urgency: "MEDIUM",
 	}
 
-	_, err = db.StoreEmail(oldEmail, class)
+	oldEmailID, err := db.StoreEmail(oldEmail, class)
 	if err != nil {
 		t.Fatalf("StoreEmail() error: %v", err)
 	}
@@ -235,9 +261,28 @@ func TestPurgeOldData(t *testing.T) {
 		ReceivedAt:   time.Now(),
 	}
 
-	_, err = db.StoreEmail(recentEmail, class)
+	recentEmailID, err := db.StoreEmail(recentEmail, class)
 	if err != nil {
 		t.Fatalf("StoreEmail() error: %v", err)
+	}
+
+	// Insert an old SMS log entry (associated with the old email)
+	// We need to manipulate sent_at directly since LogSMS always uses time.Now()
+	_, err = db.db.Exec(
+		"INSERT INTO sms_log (email_id, account, action, message_preview, sent_at, delivered, error) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		oldEmailID, "me@gmail.com", "CODE", "old alert", time.Now().AddDate(0, 0, -60), 1, "",
+	)
+	if err != nil {
+		t.Fatalf("insert old sms_log: %v", err)
+	}
+
+	// Insert a recent SMS log entry
+	_, err = db.db.Exec(
+		"INSERT INTO sms_log (email_id, account, action, message_preview, sent_at, delivered, error) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		recentEmailID, "me@gmail.com", "CODE", "recent alert", time.Now(), 1, "",
+	)
+	if err != nil {
+		t.Fatalf("insert recent sms_log: %v", err)
 	}
 
 	// Run purge
@@ -254,6 +299,26 @@ func TestPurgeOldData(t *testing.T) {
 	emailCount := health["email_count"].(int)
 	if emailCount != 1 {
 		t.Errorf("expected 1 email after purge, got %d", emailCount)
+	}
+
+	// Verify old SMS log entry was purged
+	var smsCount int
+	err = db.db.QueryRow("SELECT COUNT(*) FROM sms_log").Scan(&smsCount)
+	if err != nil {
+		t.Fatalf("count sms_log: %v", err)
+	}
+	if smsCount != 1 {
+		t.Errorf("expected 1 sms_log entry after purge (recent only), got %d", smsCount)
+	}
+
+	// Verify the remaining SMS log is the recent one
+	var remainingPreview string
+	err = db.db.QueryRow("SELECT message_preview FROM sms_log").Scan(&remainingPreview)
+	if err != nil {
+		t.Fatalf("query remaining sms_log: %v", err)
+	}
+	if remainingPreview != "recent alert" {
+		t.Errorf("expected remaining sms_log to be 'recent alert', got %q", remainingPreview)
 	}
 }
 
@@ -394,12 +459,70 @@ func TestSecurityEvents(t *testing.T) {
 		t.Fatalf("StoreSecurityEvent() error: %v", err)
 	}
 
-	// Get events for correlation (should return empty since no events match the window)
+	// Get events for correlation — the freshly inserted event has alert_sent=0
+	// and detected_at is within the 60-minute window, so it should match.
 	events, err := db.GetSecurityEventsForCorrelation("PASSWORD_CHANGED", 60)
 	if err != nil {
 		t.Fatalf("GetSecurityEventsForCorrelation() error: %v", err)
 	}
-	if len(events) != 0 {
-		t.Errorf("expected 0 events (alert_sent=0), got %d", len(events))
+	if len(events) != 1 {
+		t.Errorf("expected 1 event (freshly inserted, alert_sent=0), got %d", len(events))
+	}
+	if len(events) > 0 && events[0] != "me@gmail.com" {
+		t.Errorf("expected accounts_involved 'me@gmail.com', got %q", events[0])
+	}
+}
+
+func TestEmailBodyNotPersisted(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	db, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer db.Close()
+
+	email := models.Email{
+		ID:           "msg-body-test",
+		Account:      "me@gmail.com",
+		ThreadID:     "thread-body",
+		Sender:       "sender@example.com",
+		SenderDomain: "example.com",
+		Subject:      "Body persistence test",
+		Body:         "sensitive content — this must never be stored",
+		ReceivedAt:   time.Now(),
+	}
+
+	class := models.Classification{
+		Action:  "SUMMARY",
+		Urgency: "LOW",
+	}
+
+	id, err := db.StoreEmail(email, class)
+	if err != nil {
+		t.Fatalf("StoreEmail() error: %v", err)
+	}
+	if id == 0 {
+		t.Fatal("expected non-zero ID")
+	}
+
+	// Query the database directly — the emails table has no body column,
+	// so the sensitive content should not be present anywhere.
+	var subject, sender string
+	err = db.db.QueryRow("SELECT subject, sender FROM emails WHERE id = ?", id).Scan(&subject, &sender)
+	if err != nil {
+		t.Fatalf("query stored email: %v", err)
+	}
+	if subject != "Body persistence test" {
+		t.Errorf("expected subject 'Body persistence test', got %q", subject)
+	}
+
+	// Verify there is no 'body' column in the emails table
+	var colCount int
+	row := db.db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('emails') WHERE name = 'body'")
+	if err := row.Scan(&colCount); err != nil {
+		t.Fatalf("pragma_table_info query: %v", err)
+	}
+	if colCount != 0 {
+		t.Error("emails table has a 'body' column — email body may be persisted, violating the no-persistence constraint")
 	}
 }
