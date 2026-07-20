@@ -166,7 +166,7 @@ func (d *DB) PurgeOldData() error {
 	cutoff := time.Now().AddDate(0, 0, -30)
 
 	_, err := d.db.Exec(
-		"DELETE FROM emails WHERE fetched_at < ?",
+		"DELETE FROM emails WHERE received_at < ?",
 		cutoff,
 	)
 	if err != nil {
