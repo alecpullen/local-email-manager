@@ -23,7 +23,8 @@ func TestSendSuccess(t *testing.T) {
 }
 
 func TestSendFailure(t *testing.T) {
-	server, client := setupMockServer(t, `{"type":"send_error","error":"blocked"}`)
+	logDir := t.TempDir()
+	server, client := setupMockServer(t, `{"type":"send_error","error":"blocked"}`, WithLogDir(logDir))
 	defer server.Close()
 
 	ctx := context.Background()
@@ -32,7 +33,7 @@ func TestSendFailure(t *testing.T) {
 	}
 
 	// Verify fallback log was written
-	path := filepath.Join("logs", "failed_alerts.log")
+	path := filepath.Join(logDir, "failed_alerts.log")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("fallback log missing: %v", err)
@@ -43,8 +44,9 @@ func TestSendFailure(t *testing.T) {
 }
 
 func TestSendSocketError(t *testing.T) {
+	logDir := t.TempDir()
 	// Use a non-existent socket path
-	client := NewClient("/nonexistent/signal.sock")
+	client := NewClient("/nonexistent/signal.sock", WithLogDir(logDir))
 
 	ctx := context.Background()
 	if err := client.Send(ctx, "+123", "test message"); err == nil {
@@ -52,7 +54,7 @@ func TestSendSocketError(t *testing.T) {
 	}
 
 	// Verify fallback log was written
-	path := filepath.Join("logs", "failed_alerts.log")
+	path := filepath.Join(logDir, "failed_alerts.log")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("fallback log missing: %v", err)
@@ -62,7 +64,7 @@ func TestSendSocketError(t *testing.T) {
 	}
 }
 
-func setupMockServer(t *testing.T, response string) (net.Listener, *Client) {
+func setupMockServer(t *testing.T, response string, opts ...ClientOption) (net.Listener, *Client) {
 	t.Helper()
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "signal.sock")
@@ -92,5 +94,5 @@ func setupMockServer(t *testing.T, response string) (net.Listener, *Client) {
 
 	// Need a small delay for the goroutine to start listening
 	time.Sleep(10 * time.Millisecond)
-	return listener, NewClient(socket)
+	return listener, NewClient(socket, opts...)
 }

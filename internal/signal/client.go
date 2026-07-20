@@ -16,11 +16,31 @@ import (
 type Client struct {
 	socketPath string
 	timeout    time.Duration
+	logDir     string
 }
 
-// NewClient creates a Signal client.
-func NewClient(socketPath string) *Client {
-	return &Client{socketPath: socketPath, timeout: 10 * time.Second}
+// ClientOption configures a Client.
+type ClientOption func(*Client)
+
+// WithLogDir sets the fallback log directory.
+func WithLogDir(dir string) ClientOption {
+	return func(c *Client) {
+		c.logDir = dir
+	}
+}
+
+// NewClient creates a Signal client with the given options.
+// Default log directory is "logs".
+func NewClient(socketPath string, opts ...ClientOption) *Client {
+	c := &Client{
+		socketPath: socketPath,
+		timeout:    10 * time.Second,
+		logDir:     "logs",
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 type sendRequest struct {
@@ -67,8 +87,8 @@ func (c *Client) Send(ctx context.Context, recipient, message string) error {
 
 func (c *Client) logFallback(message string, err error) {
 	logrus.WithError(err).Error("Signal send failed; logging to fallback")
-	_ = os.MkdirAll("logs", 0o755)
-	path := filepath.Join("logs", "failed_alerts.log")
+	_ = os.MkdirAll(c.logDir, 0o755)
+	path := filepath.Join(c.logDir, "failed_alerts.log")
 	f, openErr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if openErr != nil {
 		logrus.WithError(openErr).Error("failed to open failed_alerts.log")
