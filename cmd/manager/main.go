@@ -154,7 +154,7 @@ func processEmail(ctx context.Context, email models.Email, db *state.DB, engine 
 
 	// Dry-run mode: skip Signal sends
 	if os.Getenv("DRY_RUN") == "1" || os.Getenv("DRY_RUN") == "true" {
-		logrus.WithField("message", message).Info("DRY_RUN: would send")
+		log.WithField("message", message).Info("DRY_RUN: would send")
 		_ = db.MarkAlerted(emailID)
 		return
 	}
