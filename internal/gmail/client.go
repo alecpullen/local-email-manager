@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/alecpullen/local-email-manager/internal/models"
 	"github.com/sirupsen/logrus"
+	"golang.org/x/net/html"
 	"google.golang.org/api/gmail/v1"
 
 	"github.com/alecpullen/local-email-manager/internal/state"
@@ -249,8 +251,65 @@ func decodeBase64(data string) (string, error) {
 	return string(decoded), nil
 }
 
-// stripHTML removes HTML tags (basic implementation)
-func stripHTML(html string) string {
-	// TODO: probably with a library
-	return "[HTML content parsing not implemented yet]"
+// stripHTML converts HTML to plain text using golang.org/x/net/html.
+// It walks the node tree depth-first, skipping <script>, <style>, and <head> nodes,
+// extracting text from text nodes, decoding HTML entities, and collapsing whitespace.
+func stripHTML(input string) string {
+	doc, err := html.Parse(strings.NewReader(input))
+	if err != nil {
+		return ""
+	}
+
+	var buf strings.Builder
+	extractText(doc, &buf)
+	return collapseWhitespace(buf.String())
+}
+
+// blockElements are HTML block-level elements that should be separated by a space.
+var blockElements = map[string]bool{
+	"p": true, "div": true, "h1": true, "h2": true, "h3": true,
+	"h4": true, "h5": true, "h6": true, "li": true, "blockquote": true,
+	"pre": true, "br": true, "hr": true, "tr": true, "td": true,
+}
+
+// extractText recursively walks the HTML node tree, appending text content to buf.
+// It skips <script>, <style>, and <head> elements.
+func extractText(n *html.Node, buf *strings.Builder) {
+	if n.Type == html.ElementNode {
+		switch n.Data {
+		case "script", "style", "head":
+			return
+		}
+		if blockElements[n.Data] {
+			buf.WriteByte(' ')
+		}
+	}
+
+	if n.Type == html.TextNode {
+		buf.WriteString(html.UnescapeString(n.Data))
+	}
+
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		extractText(c, buf)
+	}
+}
+
+// collapseWhitespace reduces all runs of whitespace to a single space
+// and trims leading/trailing whitespace.
+func collapseWhitespace(s string) string {
+	var buf strings.Builder
+	buf.Grow(len(s))
+	space := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if !space {
+				buf.WriteByte(' ')
+				space = true
+			}
+		} else {
+			buf.WriteRune(r)
+			space = false
+		}
+	}
+	return strings.TrimSpace(buf.String())
 }
