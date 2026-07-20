@@ -15,22 +15,37 @@ func NewFormatter() *Formatter { return &Formatter{} }
 // Format returns a Signal message string for the classification.
 // Returns an empty string for IGNORE actions.
 func (f *Formatter) Format(c models.Classification) string {
+	var msg string
 	switch c.Action {
 	case "CODE":
-		return formatCode(c)
+		msg = formatCode(c)
 	case "SECURITY_EVENT":
-		return formatSecurityEvent(c)
+		msg = formatSecurityEvent(c)
 	case "BREACH_ALERT":
-		return formatBreachAlert(c)
+		msg = formatBreachAlert(c)
 	case "SUBSCRIPTION":
-		return formatSubscription(c)
+		msg = formatSubscription(c)
 	case "SUMMARY":
-		return formatSummary(c)
+		msg = formatSummary(c)
 	case "IGNORE":
 		return ""
 	default:
 		return ""
 	}
+	return trimBlankLines(msg)
+}
+
+// trimBlankLines removes leading, trailing, and consecutive blank lines
+// from a string. A blank line is one that contains only whitespace.
+func trimBlankLines(s string) string {
+	lines := strings.Split(s, "\n")
+	var result []string
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			result = append(result, line)
+		}
+	}
+	return strings.Join(result, "\n")
 }
 
 // formatCode formats a CODE classification.

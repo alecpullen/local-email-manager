@@ -92,7 +92,7 @@ func TestFormatter_Format_SECURITY_EVENT_EmptySummary(t *testing.T) {
 		Summary:      "",
 	}
 	got := f.Format(c)
-	want := "🔑 me@gmail.com — PASSWORD_CHANGED\n\n_Verify via official app if you didn't do this._"
+	want := "🔑 me@gmail.com — PASSWORD_CHANGED\n_Verify via official app if you didn't do this._"
 	if got != want {
 		t.Errorf("Format mismatch.\n got: %q\nwant: %q", got, want)
 	}
@@ -120,7 +120,7 @@ func TestFormatter_Format_BREACH_ALERT_EmptyReason(t *testing.T) {
 		Reason:  "",
 	}
 	got := f.Format(c)
-	want := "🚨 me@gmail.com — SUSPICIOUS EMAIL\n\n*DO NOT CLICK LINKS.* Verify via official app or type URL manually."
+	want := "🚨 me@gmail.com — SUSPICIOUS EMAIL\n*DO NOT CLICK LINKS.* Verify via official app or type URL manually."
 	if got != want {
 		t.Errorf("Format mismatch.\n got: %q\nwant: %q", got, want)
 	}
@@ -253,7 +253,7 @@ func TestFormatter_Format_SUMMARY_EmptySummary(t *testing.T) {
 		Urgency: "MEDIUM",
 	}
 	got := f.Format(c)
-	want := "🟡 me@gmail.com\n*someone@example.com — Hello*\n"
+	want := "🟡 me@gmail.com\n*someone@example.com — Hello*"
 	if got != want {
 		t.Errorf("Format mismatch.\n got: %q\nwant: %q", got, want)
 	}
