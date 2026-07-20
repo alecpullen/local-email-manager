@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -10,12 +11,14 @@ import (
 )
 
 type Config struct {
-	Accounts     []Account
-	OllamaURL    string
-	OllamaModel  string
-	SignalSocket string
-	DBPath       string
-	PollInterval int
+	Accounts      []Account
+	OllamaURL     string
+	OllamaModel   string
+	SignalSocket  string
+	DBPath        string
+	PollInterval  int
+	KnownServices map[string]string
+	Blacklist     map[string]string
 }
 
 type Account struct {
@@ -35,14 +38,38 @@ func Load(path string) (*Config, error) {
 
 	interval, _ := strconv.Atoi(getEnv("POLL_INTERVAL", "120"))
 
+	knownServices, err := loadJSONMap("config/known_services.json")
+	if err != nil {
+		return nil, fmt.Errorf("loading known services: %w", err)
+	}
+
+	blacklist, err := loadJSONMap("config/blacklist_domains.json")
+	if err != nil {
+		return nil, fmt.Errorf("loading blacklist: %w", err)
+	}
+
 	return &Config{
-		Accounts:     accounts,
-		OllamaURL:    getEnv("OLLAMA_URL", "http://localhost:11434"),
-		OllamaModel:  getEnv("OLLAMA_MODEL", "llama3.1:8b"),
-		SignalSocket: getEnv("SIGNAL_SOCKET", "/run/signal-cli/socket"),
-		DBPath:       getEnv("DB_PATH", "data/email_manager.db"),
-		PollInterval: interval,
+		Accounts:      accounts,
+		OllamaURL:     getEnv("OLLAMA_URL", "http://localhost:11434"),
+		OllamaModel:   getEnv("OLLAMA_MODEL", "llama3.1:8b"),
+		SignalSocket:  getEnv("SIGNAL_SOCKET", "/run/signal-cli/socket"),
+		DBPath:        getEnv("DB_PATH", "data/email_manager.db"),
+		PollInterval:  interval,
+		KnownServices: knownServices,
+		Blacklist:     blacklist,
 	}, nil
+}
+
+func loadJSONMap(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]string
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 func parseAccounts() []Account {

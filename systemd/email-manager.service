@@ -1,0 +1,15 @@
+[Unit]
+Description=AI Email Manager
+After=network.target ollama.service signal-cli.service
+
+[Service]
+Type=simple
+User=emailmanager
+WorkingDirectory=/opt/email-manager
+Environment=EMAIL_MANAGER_CONFIG=/opt/email-manager/config/.env
+ExecStart=/usr/local/bin/email-manager
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
