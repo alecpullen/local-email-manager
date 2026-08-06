@@ -123,6 +123,10 @@ go test ./...
 - Only metadata (sender, subject, classification, timestamps) is written to SQLite.
 - Data older than 30 days is purged automatically on startup.
 
+## Development
+
+See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for local setup, running the daemon in dry-run mode, testing, and debugging tips.
+
 ## License
 
 [Specify your license here]
